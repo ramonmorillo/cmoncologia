@@ -3,7 +3,9 @@
 // Todo dato introducido, pegado o importado se escapa antes de insertarse en el documento.
 import {BLOCKS, VARIABLES, weightLossPercent} from './clinical.js';
 import {listCases, saveCase, getCase, deleteCase, duplicateCase, saveActiveCase, getActiveCase, clearActiveCase} from './storage.js';
-import {extractClinicalText} from './extractor.js';
+import {mountExtractorPanel} from './cmo-ds/cmo-extractor-panel.js';
+import {adapter, withCase, toAnswers} from './extractor-adapter.js';
+import {calculate} from './clinical.js';
 import {initialAssessmentState, mergeExtraction, markManual, confirmVariable, effectiveAnswers} from './assessment-state.js';
 import * as A from './assessment.js';
 import {createReport, validateReport, reportToText, reportToHtml, exportEnvelope, toCsv, escapeHtml as esc, INTERVENTION_STATUSES} from './cmo-ds/cmo-report.js';
@@ -13,7 +15,7 @@ import {createStepper, toast, confirmDialog, guardUnsaved, copyText, download, p
 const $ = s => document.querySelector(s), form = $('#assessmentForm');
 const meta = (() => { try { return JSON.parse($('#cmo-app-meta').textContent); } catch { return {}; } })();
 const VERSION = meta.appVersion || '';
-let currentId = null, appState = initialAssessmentState(), applying = false, dirty = false, proposals = [], cur = null, stepper;
+let currentId = null, appState = initialAssessmentState(), applying = false, dirty = false, cur = null, stepper, extractorPanel;
 const extra = {statuses: {}, plan: {nextReview: '', notes: ''}, completedAt: '', status: ''};
 const boolField=(name)=>`<fieldset><legend>${name}</legend><label><input type="radio" name="${name}" value="true"> Sí</label><label><input type="radio" name="${name}" value="false"> No</label></fieldset>`;
 const number=(name,min=0,max='',step=1,unit='')=>`<label>${unit?`Valor (${unit})`:'Valor'}<input type="number" name="${name}" min="${min}" ${max!==''?`max="${max}"`:''} step="${step}"></label>`;
@@ -45,33 +47,7 @@ function identityOk() {
   if (missing.length) form.elements[!m.hospital ? 'hospital' : !m.pharmacist ? 'pharmacist' : !m.patientType ? 'patientType' : 'date'].focus();
   return !missing.length;
 }
-const describe = v => v === null || v === undefined ? '—' : typeof v === 'object' ? Object.entries(v).filter(([, x]) => x !== null && x !== undefined && x !== '').map(([k, x]) => `${A.FIELD_LABELS[k] || k}: ${A.fieldText(k, x)}`).join('; ') || '—' : A.fieldText('', v);
-function renderProposals() {
-  const rows = proposals;
-  if (!rows.length) { $('#proposals').innerHTML = '<p class="muted">No se han encontrado datos explícitos. Todas las variables quedan pendientes; complételas manualmente.</p>'; $('#applyProposals').hidden = true; return; }
-  $('#proposals').innerHTML = `<p class="muted">${rows.length} propuesta(s). Decida cada una: aceptar, aceptar y corregir después en la historia clínica, o descartar. Las propuestas sin decidir quedan pendientes y las variables sin mención no se interpretan como «No».</p>
-  <div class="cmo-table-wrap" tabindex="0" role="region" aria-label="Propuestas del análisis"><table class="cmo-review"><thead><tr><th scope="col">Variable</th><th scope="col">Valor propuesto</th><th scope="col">Evidencia y criterio</th><th scope="col">Decisión</th></tr></thead><tbody>${rows.map((p, i) => {
-    const v = VARIABLES.find(x => x.id === p.id);
-    return `<tr data-state="${p.decision === 'discard' ? 'discarded' : p.decision ? 'accepted' : ''}"><th scope="row">${esc(v.label)}</th><td>${esc(describe(p.trace.proposedValue))}</td>
-      <td><span class="cmo-evidence">«${esc(p.trace.evidence)}»</span><span class="cmo-evidence">${esc(p.trace.reason)}</span>${p.trace.confidenceStatus === 'suggested' ? '<span class="cmo-flag cmo-flag--pending">Requiere valoración profesional</span>' : ''}</td>
-      <td><select data-proposal="${i}" aria-label="Decisión para ${esc(v.label)}"><option value="">Sin decidir (queda pendiente)</option><option value="accept"${p.decision === 'accept' ? ' selected' : ''}>Aceptar</option><option value="edit"${p.decision === 'edit' ? ' selected' : ''}>Aceptar y corregir después</option><option value="discard"${p.decision === 'discard' ? ' selected' : ''}>Descartar</option></select></td></tr>`;
-  }).join('')}</tbody></table></div>`;
-  $('#applyProposals').hidden = false;
-}
-function applyProposals() {
-  if (!identityOk()) return;
-  const accepted = proposals.filter(p => p.decision === 'accept' || p.decision === 'edit');
-  const undecided = proposals.filter(p => !p.decision).length;
-  // Solo las propuestas aceptadas llegan al formulario; los valores manuales se conservan siempre.
-  let next = mergeExtraction(appState, {results: Object.fromEntries(accepted.map(p => [p.id, p.trace]))}, {preserveManual: true});
-  for (const p of accepted) next = confirmVariable(next, p.id);
-  appState = next;
-  applyAnswers({...answers(), ...appState.answers});
-  $('#clinicalText').value = ''; proposals = []; $('#proposals').innerHTML = ''; $('#applyProposals').hidden = true;
-  touch({clinical: true});
-  stepper.go(2);
-  toast(`${accepted.length} variable(s) incorporada(s) tras su decisión.${undecided ? ` ${undecided} sin decidir quedan pendientes.` : ''}${accepted.some(p => p.decision === 'edit') ? ' Revise las marcadas para corregir.' : ''}`);
-}
+const describeFields = v => v === null || v === undefined ? '—' : typeof v === 'object' ? Object.entries(v).filter(([, x]) => x !== null && x !== undefined && x !== '').map(([k, x]) => `${A.FIELD_LABELS[k] || k}: ${A.fieldText(k, x)}`).join('; ') || '—' : A.fieldText('', v);
 function applyAnswers(a) {
   applying = true;
   Object.entries(a).forEach(([k, v]) => { if (!A.FIELD_NAMES.has(k)) return; form.querySelectorAll(`[name="${CSS.escape(k)}"]`).forEach(el => el.type === 'radio' ? (el.checked = String(v) === el.value) : (el.value = v ?? '')); });
@@ -192,7 +168,7 @@ function renderCases() {
 }
 async function resetAll() {
   if (hasData() && !(await confirmDialog({title: 'Nueva estratificación', message: 'Se borrarán todos los datos de la estratificación actual. Esta acción no se puede deshacer. Los casos guardados se conservan.', confirmLabel: 'Borrar todo', danger: true}))) return;
-  clearActiveCase(); proposals = []; $('#clinicalText').value = ''; $('#proposals').innerHTML = ''; $('#applyProposals').hidden = true; $('#clinicalImport').hidden = true; $('#identityError').textContent = '';
+  clearActiveCase(); extractorPanel?.reset(); $('#clinicalImport').hidden = true; $('#identityError').textContent = '';
   loadForm(A.normalizeCase({})); dirty = false; stepper.reset(); form.hospital.focus();
   toast('Nueva estratificación preparada. Los casos guardados se conservan.');
 }
@@ -204,17 +180,8 @@ function bind() {
     if (A.FIELD_NAMES.has(e.target.name)) { appState = markManual(appState, e.target.name, e.target.type === 'radio' ? e.target.value === 'true' : e.target.value); touch({clinical: true}); } else touch();
   });
   $('#startManual').addEventListener('click', () => { if (identityOk()) stepper.go(2); });
-  $('#startAssisted').addEventListener('click', () => { $('#clinicalImport').hidden = false; $('#clinicalText').focus(); });
-  $('#analyzeClinical').addEventListener('click', () => {
-    const text = $('#clinicalText').value.trim();
-    if (!text) { toast('Pegue primero texto clínico seudonimizado para analizar.', {type: 'warn'}); $('#clinicalText').focus(); return; }
-    const results = extractClinicalText(text).results;
-    proposals = Object.entries(results).filter(([, t]) => t.confidenceStatus !== 'not_found').map(([id, trace]) => ({id, trace, decision: ''}));
-    renderProposals(); announce(`${proposals.length} propuestas detectadas.`);
-  });
-  $('#clearText').addEventListener('click', () => { $('#clinicalText').value = ''; proposals = []; $('#proposals').innerHTML = '<p class="muted">Texto borrado.</p>'; $('#applyProposals').hidden = true; });
-  $('#proposals').addEventListener('change', e => { const i = e.target.dataset.proposal; if (i === undefined) return; proposals[i].decision = e.target.value; e.target.closest('tr').dataset.state = e.target.value === 'discard' ? 'discarded' : e.target.value ? 'accepted' : ''; });
-  $('#applyProposals').addEventListener('click', applyProposals);
+  $('#startAssisted').addEventListener('click', () => { $('#clinicalImport').hidden = false; $('#extractorPanel .cmo-xp__text')?.focus(); });
+  $('#continueAssisted').addEventListener('click', () => { if (identityOk()) stepper.go(2); });
 
   $('#overrideEnabled').addEventListener('change', e => { $('#overrideFields').hidden = !e.target.checked; touch({clinical: true}); });
   ['overridePriority', 'overrideJustification'].forEach(id => $('#' + id).addEventListener('input', () => touch({clinical: true})));
@@ -251,6 +218,41 @@ stepper = createStepper({
   onEnter: n => { renderStage(n); }
 });
 // Borrador de la evaluación en curso: se recupera ANTES de la primera actualización (antes se sobrescribía con un estado vacío).
+
+// ---------- Panel común de extracción asistida (DS): el profesional decide cada propuesta ----------
+const fieldsOfVar = id => VARIABLES.find(v => v.id === id)?.required || [];
+const OPTIONS = {
+  treatmentSituation: [['neither', 'Ninguna de las dos'], ['firstOrChange', 'Primer ciclo o cambio de esquema'], ['thirdOrLater', 'Tercera línea o posterior']],
+  complexRegimen: [['none', 'Ninguna pauta discontinua'], ['one', 'Una pauta oral discontinua'], ['multiple', 'Dos o más pautas discontinuas']],
+  interactions: [['C', 'Categoría C'], ['D', 'Categoría D'], ['X', 'Categoría X']]
+};
+const NUMERIC = {age: [0, 120], ecog: [0, 4], comorbidities: [0, 60], polypharmacy: [0, 60], toxicity: [0, 5]};
+extractorPanel = mountExtractorPanel($('#extractorPanel'), {
+  adapter, uncertaintyAdapter: withCase(calculate), referenceDate: () => new Date().toISOString().slice(0, 10),
+  dimensionLabels: Object.fromEntries(BLOCKS.map(b => [`bloque ${b.id}`, `Bloque ${b.id} · ${b.title}`])),
+  optionsOf: id => OPTIONS[id] ? {type: 'choice', options: OPTIONS[id].map(([value, label]) => ({value, label}))}
+    : NUMERIC[id] ? {type: 'number', min: NUMERIC[id][0], max: NUMERIC[id][1]}
+    : ['weightLoss', 'psychologicalDistress', 'pfeiffer', 'adherence', 'specialTreatment'].includes(id) ? {type: 'fixed'}
+    : {type: 'choice', options: [{value: 'yes', label: 'Sí'}, {value: 'no', label: 'No'}]},
+  describe: (id, raw) => describeFields(toAnswers(id, raw)),
+  get: id => { const o = Object.fromEntries(fieldsOfVar(id).filter(k => { const v = appState.answers?.[k]; return v !== undefined && v !== null && v !== ''; }).map(k => [k, appState.answers[k]])); return Object.keys(o).length ? describeFields(o) : ''; },
+  snapshot: id => ({answers: Object.fromEntries(fieldsOfVar(id).filter(k => k in (appState.answers || {})).map(k => [k, appState.answers[k]])), extraction: appState.extraction?.[id] || null, manual: [...(appState.manualFields || [])]}),
+  restore: (id, snap) => {
+    const fields = fieldsOfVar(id), answers = {...appState.answers}; fields.forEach(k => delete answers[k]); Object.assign(answers, snap?.answers || {});
+    const extraction = {...appState.extraction}; if (snap?.extraction) extraction[id] = snap.extraction; else delete extraction[id];
+    appState = {...appState, answers, extraction, manualFields: snap?.manual || appState.manualFields};
+    applyAnswers({...Object.fromEntries(fields.map(k => [k, ''])), ...appState.answers}); touch({clinical: true});
+  },
+  set: (id, value) => {
+    const a = toAnswers(id, value); if (!Object.keys(a).length) return {ok: false, message: 'El valor propuesto no es admisible para esta variable.'};
+    const trace = {variableId: id, proposedValue: value, evidence: '', reason: 'Propuesta del extractor confirmada por el profesional.', source: 'extractor', method: 'cmo-clinical-extractor', confidenceStatus: 'confirmed', reviewed: true, extractedAt: new Date().toISOString()};
+    appState = {...appState, answers: {...appState.answers, ...a}, extraction: {...appState.extraction, [id]: trace}, manualFields: (appState.manualFields || []).filter(f => !(f in a))};
+    applyAnswers({...answers(), ...appState.answers}); touch({clinical: true}); return {ok: true};
+  },
+  clear: id => { const fields = fieldsOfVar(id), answers = {...appState.answers}; fields.forEach(k => delete answers[k]); const extraction = {...appState.extraction}; delete extraction[id]; appState = {...appState, answers, extraction}; applyAnswers(Object.fromEntries(fields.map(k => [k, '']))); touch({clinical: true}); },
+  confirmed: () => Object.fromEntries(Object.values(appState.extraction || {}).filter(t => t.source === 'extractor' && t.reviewed && t.proposedValue !== null && typeof t.proposedValue !== 'object').map(t => [t.variableId, String(t.proposedValue)]))
+});
+
 const draft = getActiveCase();
 if (draft) { loadForm(A.normalizeCase(draft)); appState.extraction = draft.extraction || {}; }
 else { form.date.value = new Date().toISOString().slice(0, 10); refresh(); }

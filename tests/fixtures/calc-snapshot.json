@@ -1,0 +1,182 @@
+{
+ "D01": {
+  "score": 4,
+  "level": 1,
+  "auto": 1
+ },
+ "D02": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ },
+ "D03": {
+  "score": 2,
+  "level": 3,
+  "auto": null
+ },
+ "D04": {
+  "score": 4,
+  "level": 1,
+  "auto": 1
+ },
+ "D05": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ },
+ "D06": {
+  "score": 4,
+  "level": 3,
+  "auto": null
+ },
+ "D07": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ },
+ "D08": {
+  "score": 1,
+  "level": 3,
+  "auto": null
+ },
+ "D09": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ },
+ "D10": {
+  "score": 3,
+  "level": 3,
+  "auto": null
+ },
+ "D11": {
+  "score": 4,
+  "level": 3,
+  "auto": null
+ },
+ "D12": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ },
+ "E01": {
+  "score": 24,
+  "level": 2,
+  "auto": null
+ },
+ "E02": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ },
+ "E03": {
+  "score": 3,
+  "level": 3,
+  "auto": null
+ },
+ "E04": {
+  "score": 2,
+  "level": 3,
+  "auto": null
+ },
+ "E05": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ },
+ "E06": {
+  "score": 2,
+  "level": 3,
+  "auto": null
+ },
+ "E07": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ },
+ "E08": {
+  "score": 4,
+  "level": 3,
+  "auto": null
+ },
+ "E09": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ },
+ "E10": {
+  "score": 4,
+  "level": 3,
+  "auto": null
+ },
+ "E11": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ },
+ "E12": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ },
+ "E13": {
+  "score": 10,
+  "level": 1,
+  "auto": 1
+ },
+ "E14": {
+  "score": 2,
+  "level": 3,
+  "auto": null
+ },
+ "E15": {
+  "score": 4,
+  "level": 3,
+  "auto": null
+ },
+ "E16": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ },
+ "E17": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ },
+ "E18": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ },
+ "E19": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ },
+ "E20": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ },
+ "E21": {
+  "score": 4,
+  "level": 3,
+  "auto": null
+ },
+ "E22": {
+  "score": 4,
+  "level": 3,
+  "auto": null
+ },
+ "E23": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ },
+ "E24": {
+  "score": 0,
+  "level": 3,
+  "auto": null
+ }
+}
