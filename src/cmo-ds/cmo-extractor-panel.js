@@ -7,12 +7,12 @@
  * Todo el contenido dinámico se escapa (protección frente a inyección de HTML).
  *
  * mountExtractorPanel(root, {
- *   adapter, uncertaintyAdapter?,          // adaptador del núcleo; uncertaintyAdapter = withCase(motor original) (opcional)
+ *   adapter, uncertaintyAdapter?,          // adaptador del núcleo; uncertaintyAdapter = withCase(motor original) o función que lo devuelve (opcional)
  *   optionsOf(id) → {type:'number',min,max,step?} | {type:'choice',options:[{value,label}]} | {type:'fixed'} (compuesta: requiere describe(id, valor); se incorpora tal cual) | null (no editable aquí),
  *   get(id) → valor actual del formulario ('' si no hay; en variables 'fixed', su descripción), set(id, valor) → {ok, message?}, clear(id),
  *   snapshot?(id) / restore?(id, instantánea) (opcionales; para deshacer variables compuestas),
  *   confirmed() → {id: valor} validados por el profesional (para la incertidumbre),
- *   referenceDate() → 'AAAA-MM-DD', onText?(texto) (comprobación previa; el texto se borra justo después), dimensionLabels?, onProvenance?(id, registro|null), ask?(title, message, label) → Promise<boolean>,
+ *   referenceDate() → 'AAAA-MM-DD', extractOptions?(texto) → opciones extra para extract() (p. ej. contexto del caso), onText?(texto) (comprobación previa; el texto se borra justo después), dimensionLabels?, onProvenance?(id, registro|null), ask?(title, message, label) → Promise<boolean>,
  *   labels?: {title, intro}
  * }) → {reset(), destroy()}
  */
@@ -69,7 +69,7 @@ export function mountExtractorPanel(root, cfg) {
       <th scope="row" data-label="Variable">${escapeHtml(v.label)}${cur !== '' ? `<small class="cmo-xp__muted">En formulario: ${escapeHtml(isFixed(v.id) ? cur : (labelOf(v.id, cur) || cur))}</small>` : ''}${manual ? '<small class="cmo-xp__muted">Variable de valoración profesional / entrevista</small>' : ''}</th>
       <td data-label="Respuesta sugerida">${controlHtml(v, pre, !!dec)}</td>
       <td data-label="Evidencia textual" class="cmo-xp__ev">${ev}</td>
-      <td data-label="Estado"><span class="cmo-xp__badge cmo-xp__badge--${status}"><span aria-hidden="true">${ICON[status]}</span> ${STATUS_TEXT[status]}</span><small class="cmo-xp__muted">${escapeHtml(reason)}</small>${q}</td>
+      <td data-label="Estado"><span class="cmo-xp__badge cmo-xp__badge--${status}"><span aria-hidden="true">${ICON[status]}</span> ${status === 'grey' && ex ? 'Mención no atribuible al paciente (familiar u otro contexto)' : STATUS_TEXT[status]}</span><small class="cmo-xp__muted">${escapeHtml(reason)}</small>${q}</td>
       <td data-label="Acción" class="cmo-xp__act">${actions}<span class="cmo-xp__msg" role="status"></span></td></tr>`;
   }
   function counts() {
@@ -81,8 +81,9 @@ export function mountExtractorPanel(root, cfg) {
     };
   }
   function uncertaintyHtml() {
-    if (!cfg.uncertaintyAdapter) return '';
-    let u; try { u = analyzeUncertainty(cfg.uncertaintyAdapter, cfg.confirmed()); } catch { return ''; }
+    const ua = typeof cfg.uncertaintyAdapter === 'function' ? cfg.uncertaintyAdapter() : cfg.uncertaintyAdapter;
+    if (!ua) return '';
+    let u; try { u = analyzeUncertainty(ua, cfg.confirmed()); } catch { return ''; }
     if (!u.reliable) return `<p class="cmo-xp__help"><strong>Efecto de lo pendiente sobre el nivel:</strong> no calculable de forma fiable todavía (demasiadas variables pendientes o información incompleta). Confirme más variables para obtenerlo.</p>`;
     const name = id => defs.get(id)?.label || id;
     return `<p class="cmo-xp__help"><strong>Efecto de lo pendiente sobre el nivel (algoritmo original):</strong> ${u.pending.length ? `${u.pending.length} variable(s) pendiente(s); niveles posibles: ${escapeHtml(u.levels.join(', '))}${u.decisive?.length ? `. Pueden modificar el nivel: ${escapeHtml(u.decisive.map(name).join(', '))}` : ''}` : 'sin variables pendientes'}. <small>No es una estratificación definitiva.</small></p>`;
@@ -106,6 +107,11 @@ export function mountExtractorPanel(root, cfg) {
       <div class="cmo-xp__bulk"><label class="cmo-xp__check"><input type="checkbox" data-xp="bulkbox"> He revisado la evidencia de las propuestas explícitas</label> <button type="button" class="cmo-btn" data-xp="bulk" disabled>Confirmar propuestas explícitas revisadas</button><p class="cmo-xp__help">Solo incorpora propuestas explícitas sin modificar y sin conflicto con datos ya registrados. Las dudosas, contradictorias, no atribuibles, manuales o sin información nunca se incorporan automáticamente.</p></div>`;
     refreshBulk();
     if (focusId) out.querySelector(`[data-xp-row="${CSS.escape(focusId)}"] select, [data-xp-row="${CSS.escape(focusId)}"] input, [data-xp-row="${CSS.escape(focusId)}"] button`)?.focus();
+    // Si la fila decidida quedó en un bloque plegado (no enfocable), el foco no debe caer al <body>: pasa a la siguiente fila pendiente o al resumen.
+    if (focusId && !root.contains(document.activeElement)) {
+      const next = out.querySelector('.cmo-xp__row:not([hidden]) [data-xp-accept]') || out.querySelector('.cmo-xp__summary');
+      if (next) { if (!next.matches('button, select, input')) next.setAttribute('tabindex', '-1'); next.focus(); }
+    }
   }
   const rowControl = id => out.querySelector(`[data-xp-value="${CSS.escape(id)}"]`);
   const bulkEligible = () => Object.values(st.result.variables).filter(v => {
@@ -147,7 +153,7 @@ export function mountExtractorPanel(root, cfg) {
     if (d.xp === 'analyze') {
       const t = text.value; if (!t.trim()) { text.focus(); return; }
       cfg.onText?.(t); // comprobaciones propias de la herramienta (p. ej. identificadores) ANTES de borrar el texto
-      const result = extract(t, cfg.adapter, { referenceDate: cfg.referenceDate() });
+      const result = extract(t, cfg.adapter, { referenceDate: cfg.referenceDate(), ...(cfg.extractOptions ? cfg.extractOptions(t) : {}) });
       text.value = ''; st = { result, decisions: {}, prev: {} }; render();
     } else if (d.xp === 'clear') {
       if (!await ask('Limpiar análisis', 'Se descartarán las propuestas y decisiones de esta revisión. Los datos ya incorporados al formulario NO se modifican.', 'Limpiar')) return;
