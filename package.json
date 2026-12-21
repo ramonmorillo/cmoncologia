@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
+    "eval:extractor": "node scripts/eval-extractor.js",
     "build": "node scripts/build.js",
     "dev": "python3 -m http.server 4173",
     "test:e2e": "node --test tests/e2e/flow.e2e.mjs"
